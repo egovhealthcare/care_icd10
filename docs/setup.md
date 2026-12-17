@@ -2,7 +2,7 @@
 
 This guide installs the plugin on a CARE deployment and loads its two reference tables. It takes
 about 10 minutes. The plugin has no API or UI; when you're done you'll have the
-`care_icd10_condition` view ready for Metabase.
+`icd10_condition` view ready for Metabase.
 
 You need:
 - Shell access to the CARE backend container (`docker compose exec` or `kubectl exec`).
@@ -132,10 +132,10 @@ python manage.py shell <<'PY'
 from django.db import connection
 with connection.cursor() as c:
     for sql in [
-        "SELECT source, count(*) FROM care_icd10_icd10code GROUP BY 1",       # who ≈ 11133, map ≈ 2178
-        "SELECT count(*) FROM care_icd10_snomedicd10map",                     # ≈ 123337
-        "SELECT count(*) FROM care_icd10_icd10code WHERE chapter_number = ''",  # 0
-        "SELECT chapter_title, count(*) FROM care_icd10_condition GROUP BY 1 ORDER BY 2 DESC",
+        "SELECT source, count(*) FROM icd10_code GROUP BY 1",       # who ≈ 11133, map ≈ 2178
+        "SELECT count(*) FROM icd10_snomed_map",                     # ≈ 123337
+        "SELECT count(*) FROM icd10_code WHERE chapter_number = ''",  # 0
+        "SELECT chapter_title, count(*) FROM icd10_condition GROUP BY 1 ORDER BY 2 DESC",
     ]:
         c.execute(sql)
         print(c.fetchall())

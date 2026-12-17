@@ -5,10 +5,10 @@ code, in Metabase or any SQL tool. The plugin adds no API and no UI, only databa
 
 | Object | Kind | Rows | What it is |
 |---|---|---|---|
-| `care_icd10_icd10code` | table | ~13k | ICD-10 code → category, block, chapter (titles included) |
-| `care_icd10_snomedicd10map` | table | ~123k | SNOMED CT → ICD-10 extended map, all groups and rules |
-| `care_icd10_primary` | view | ~106k | One primary ICD-10 code per SNOMED concept, with hierarchy |
-| `care_icd10_condition` | view | = SNOMED conditions | **Use this one.** Each non-deleted condition with facility and full ICD-10 hierarchy |
+| `icd10_code` | table | ~13k | ICD-10 code → category, block, chapter (titles included) |
+| `icd10_snomed_map` | table | ~123k | SNOMED CT → ICD-10 extended map, all groups and rules |
+| `icd10_primary` | view | ~106k | One primary ICD-10 code per SNOMED concept, with hierarchy |
+| `icd10_condition` | view | = SNOMED conditions | **Use this one.** Each non-deleted condition with facility and full ICD-10 hierarchy |
 
 ## Install
 
@@ -60,11 +60,11 @@ Diseases, Tenth Revision (ICD-10), 2016 version. Geneva: World Health Organizati
   `category_title`.
 
 ### Which ICD-10 code a condition gets
-`care_icd10_primary` takes map group 1 only. It prefers the unconditional rule (`TRUE` /
+`icd10_primary` takes map group 1 only. It prefers the unconditional rule (`TRUE` /
 `OTHERWISE TRUE`), then the lowest priority number. Some cases are deliberately simplified:
 - The 50 concepts mapped only by sex or age rule take their priority-1 code.
 - Secondary groups are ignored. These are external cause, dagger/asterisk and morphology codes. Query
-  `care_icd10_snomedicd10map` directly if you need them.
+  `icd10_snomed_map` directly if you need them.
 
 About 1% of the conditions CARE can record have **no ICD-10 target in the official map**. These are
 grouping concepts like "Disorder of hip". They appear with `icd10_code IS NULL` and
@@ -78,9 +78,9 @@ DDL on those tables outside `migrate`, run `python manage.py migrate care_icd10`
 recreate the views.
 
 ## Metabase setup
-1. Sync the database schema. In the Data Model, set `care_icd10_condition.facility_id` → `facility_facility.id`,
+1. Sync the database schema. In the Data Model, set `icd10_condition.facility_id` → `facility_facility.id`,
    `patient_id` → `emr_patient.id` and `encounter_id` → `emr_encounter.id`.
-2. Turn `care_icd10_condition` into a **Model** and add filters on `verification_status`, dates and facility.
+2. Turn `icd10_condition` into a **Model** and add filters on `verification_status`, dates and facility.
 3. Grant Metabase's DB user `SELECT` on the four objects above, plus the core tables you join.
 4. **Turn on result caching** (Admin → Performance). Every query here scans all conditions:
    expect about 0.7 s per million conditions. Caching for a few hours makes dashboards cheap. At tens of millions of
@@ -102,7 +102,7 @@ SELECT chapter_number, chapter_code, chapter_title,
        count(DISTINCT encounter_id) AS encounters,
        count(DISTINCT patient_id)   AS patients,
        count(*)                     AS conditions
-FROM care_icd10_condition
+FROM icd10_condition
 WHERE verification_status NOT IN ('refuted', 'entered_in_error')
   AND encounter_id IS NOT NULL
   [[AND encounter_date >= {{from_date}}]]
@@ -115,7 +115,7 @@ ORDER BY encounters DESC;
 ### 2. Drill-down: blocks within a chapter
 ```sql
 SELECT block_code, block_title, count(DISTINCT encounter_id) AS encounters
-FROM care_icd10_condition
+FROM icd10_condition
 WHERE verification_status NOT IN ('refuted', 'entered_in_error')
   AND chapter_number = '10'            -- Diseases of the respiratory system
 GROUP BY 1, 2
@@ -127,7 +127,7 @@ ORDER BY encounters DESC;
 SELECT category_code, category_title,
        count(DISTINCT encounter_id) AS encounters,
        count(DISTINCT patient_id)   AS patients
-FROM care_icd10_condition
+FROM icd10_condition
 WHERE verification_status NOT IN ('refuted', 'entered_in_error')
   AND category_code IS NOT NULL
 GROUP BY 1, 2
@@ -140,7 +140,7 @@ LIMIT 20;
 SELECT date_trunc('month', encounter_date)::date AS month,
        chapter_title,
        count(DISTINCT encounter_id) AS encounters
-FROM care_icd10_condition
+FROM icd10_condition
 WHERE verification_status NOT IN ('refuted', 'entered_in_error')
   AND encounter_date >= now() - interval '12 months'
 GROUP BY 1, 2
@@ -153,7 +153,7 @@ SELECT f.name AS facility, c.chapter_title,
        count(DISTINCT c.encounter_id) AS encounters,
        round(100.0 * count(DISTINCT c.encounter_id)
              / sum(count(DISTINCT c.encounter_id)) OVER (PARTITION BY f.name), 1) AS pct_of_facility
-FROM care_icd10_condition c
+FROM icd10_condition c
 JOIN facility_facility f ON f.id = c.facility_id
 WHERE c.verification_status NOT IN ('refuted', 'entered_in_error')
 GROUP BY 1, 2
@@ -168,7 +168,7 @@ SELECT c.chapter_title, p.gender,
        CASE WHEN age < 5 THEN '0-4' WHEN age < 15 THEN '5-14' WHEN age < 30 THEN '15-29'
             WHEN age < 45 THEN '30-44' WHEN age < 60 THEN '45-59' ELSE '60+' END AS age_band,
        count(DISTINCT c.patient_id) AS patients
-FROM care_icd10_condition c
+FROM icd10_condition c
 JOIN emr_patient p ON p.id = c.patient_id
 CROSS JOIN LATERAL (
   SELECT extract(year FROM c.created_date)
@@ -195,7 +195,7 @@ FROM (
            WHEN category_code BETWEEN 'J40' AND 'J47' THEN 'Chronic lower respiratory diseases'
            WHEN category_code BETWEEN 'C00' AND 'D48' THEN 'Neoplasms'
          END AS ncd_group
-  FROM care_icd10_condition
+  FROM icd10_condition
   WHERE verification_status NOT IN ('refuted', 'entered_in_error')
     AND clinical_status IN ('active', 'recurrence', 'relapse')
 ) x
@@ -209,7 +209,7 @@ ORDER BY patients DESC;
 SELECT date_trunc('month', created_date)::date AS month,
        count(*) AS conditions,
        round(100.0 * count(*) FILTER (WHERE icd10_code IS NULL) / count(*), 2) AS pct_unmapped
-FROM care_icd10_condition
+FROM icd10_condition
 GROUP BY 1
 ORDER BY 1;
 ```
@@ -218,7 +218,7 @@ A rising `pct_unmapped` usually means CARE's SNOMED edition is newer than the lo
 ### 9. Most frequent unmapped SNOMED concepts
 ```sql
 SELECT snomed_code, snomed_display, count(*) AS conditions
-FROM care_icd10_condition
+FROM icd10_condition
 WHERE icd10_code IS NULL
 GROUP BY 1, 2
 ORDER BY conditions DESC
@@ -229,9 +229,9 @@ LIMIT 50;
 These come from map groups 2 and up, which the primary view leaves out:
 ```sql
 SELECT ic.block_code, ic.block_title, count(DISTINCT c.encounter_id) AS encounters
-FROM care_icd10_condition c
-JOIN care_icd10_snomedicd10map m ON m.snomed_code = c.snomed_code AND m.map_group > 1
-JOIN care_icd10_icd10code ic ON ic.code = m.icd10_code
+FROM icd10_condition c
+JOIN icd10_snomed_map m ON m.snomed_code = c.snomed_code AND m.map_group > 1
+JOIN icd10_code ic ON ic.code = m.icd10_code
 WHERE ic.chapter_number = '20'          -- External causes of morbidity and mortality
   AND c.verification_status NOT IN ('refuted', 'entered_in_error')
 GROUP BY 1, 2

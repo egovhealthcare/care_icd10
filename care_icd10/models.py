@@ -17,6 +17,9 @@ class Icd10Code(models.Model):
     # (5th-character subclassifications, .X placeholders), hierarchy taken from its parent.
     source = models.CharField(max_length=3)
 
+    class Meta:
+        db_table = "icd10_code"
+
 
 class SnomedIcd10Map(models.Model):
     """One row of the SNOMED CT → ICD-10 extended map (refset 447562003)."""
@@ -29,3 +32,6 @@ class SnomedIcd10Map(models.Model):
     map_priority = models.PositiveSmallIntegerField()
     map_rule = models.TextField()
     map_advice = models.TextField()
+
+    class Meta:
+        db_table = "icd10_snomed_map"

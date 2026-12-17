@@ -76,7 +76,7 @@ class LoadIcd10Test(CareAPITestBase):
         with connection.cursor() as cur:
             cur.execute(
                 "SELECT snomed_code, icd10_code, chapter_title, facility_id "
-                "FROM care_icd10_condition ORDER BY snomed_code"
+                "FROM icd10_condition ORDER BY snomed_code"
             )
             rows = cur.fetchall()
         self.assertEqual(
