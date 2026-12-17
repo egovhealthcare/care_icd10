@@ -6,7 +6,7 @@ about 10 minutes. The plugin has no API or UI; when you're done you'll have the
 
 You need:
 - Shell access to the CARE backend container (`docker compose exec` or `kubectl exec`).
-- The SNOMED → ICD-10 map CSV, hosted somewhere the container can download it (step 1).
+- The SNOMED CT RF2 map file, hosted somewhere the container can download it (step 1).
 
 ## 1. Get the seed files
 
@@ -20,7 +20,7 @@ both are licensed by their owners.
 | File | `icd102016en.xml.zip` (about 670 KB) |
 | URL | <https://icdcdn.who.int/icd10/claml/icd102016en.xml.zip> |
 | Listed at | <https://icdcdn.who.int/icd10/index.html> |
-| Gives | Chapter, block and category titles for every ICD-10 code |
+| Gives | The name, category, block and chapter of every ICD-10 code |
 
 Use the **2016** edition, because the SNOMED map targets ICD-10 2016. The container downloads
 it directly in step 3, so you don't need to fetch it yourself.
@@ -29,27 +29,22 @@ it directly in step 3, so you don't need to fetch it yourself.
 
 | | |
 |---|---|
-| File | `snomed_to_icd10_map.csv` (about 19 MB, about 123,000 rows) |
-| Official source | The extended map refset `447562003` in the SNOMED CT International Edition RF2 release: `Snapshot/Refset/Map/der2_iisssccRefset_ExtendedMapSnapshot_INT_<date>.txt` |
+| File | `Snapshot/Refset/Map/der2_iisssccRefset_ExtendedMapSnapshot_INT_<date>.txt` inside the SNOMED CT International Edition RF2 release. It's the extended map, refset `447562003` |
 | Where to download RF2 | India: [NRCeS](https://www.nrces.in/), India's SNOMED National Release Centre. Elsewhere: your National Release Centre or the [SNOMED MLDS](https://mlds.ihtsdotools.org/) |
 | Licence | SNOMED CT Affiliate Licence (free in member countries, India included). The release needs a login, so it can't be fetched anonymously |
 
-The loader reads a **CSV flattened from that RF2 file**, not the RF2 file itself. The header must be:
+The loader reads this file **as released, unchanged** (`--rf2`). Take the one file out of the
+release zip, so the download stays small. Passing the whole release `.zip` also works; the loader
+then reads only its `Snapshot` map files.
 
-```
-snomed_concept_id,icd10_code,icd10_name,icd10_chapter_number,icd10_chapter_label,mapGroup,mapPriority,mapRule,mapAdvice
-```
-
-To build it from RF2:
-- Keep rows where `active = 1`, `refsetId = 447562003` and `mapTarget` is not empty.
-- Rename `referencedComponentId` → `snomed_concept_id` and `mapTarget` → `icd10_code`.
-- Fill `icd10_name`, `icd10_chapter_number` (`1`–`22`) and `icd10_chapter_label` from the ICD-10 ClaML.
-
-If your team already has this CSV, use it, and check that its header matches the one above.
-
-**Host it privately.** Upload the CSV to private storage that the backend can reach, such as an
+**Host it privately.** Upload the file to private storage that the backend can reach, such as an
 S3/GCS/MinIO bucket. Create a short-lived pre-signed URL for step 3. Don't put it on a public URL:
 the licence doesn't allow redistribution.
+
+**Already have a flattened map CSV** (`snomed_to_icd10_map.csv`)? Load it with `--map` instead of
+`--rf2`; everything else is the same. Its header must be
+`snomed_concept_id,icd10_code,icd10_name,icd10_chapter_number,icd10_chapter_label,mapGroup,mapPriority,mapRule,mapAdvice`.
+From the same map release, both routes produce identical tables.
 
 ## 2. Install the plugin
 
@@ -96,18 +91,17 @@ Then, inside the container:
 
 ```bash
 # The pre-signed URL from step 1. The single quotes keep the '&' in it intact.
-MAP_URL='https://<bucket>/snomed_to_icd10_map.csv?<signature>'
+MAP_URL='https://<bucket>/der2_iisssccRefset_ExtendedMapSnapshot_INT_<date>.txt?<signature>'
 
 D=$(mktemp -d)
 curl -fsSL -o "$D/claml.zip" https://icdcdn.who.int/icd10/claml/icd102016en.xml.zip
-curl -fsSL -o "$D/map.csv" "$MAP_URL"
-head -1 "$D/map.csv"     # check the header matches step 1
+curl -fsSL -o "$D/map.txt" "$MAP_URL"
 
-python manage.py load_icd10 --map "$D/map.csv" --claml "$D/claml.zip"
+python manage.py load_icd10 --rf2 "$D/map.txt" --claml "$D/claml.zip"
 rm -rf "$D"
 ```
 
-The load takes about 10 seconds and should print:
+The load takes about 10 seconds. With the map release this was tested on, it prints:
 
 ```
 Loaded 13311 ICD-10 codes (11133 WHO, 2178 map-only) and 123337 map rows.
@@ -118,8 +112,8 @@ it's safe to re-run. If it fails, nothing changes.
 
 **No outbound internet in the container?** Download both files on a machine that has it, then copy
 them in:
-- Docker Compose: `docker compose cp map.csv backend:/tmp/map.csv`
-- Kubernetes: `kubectl cp map.csv <pod>:/tmp/map.csv`
+- Docker Compose: `docker compose cp map.txt backend:/tmp/map.txt`
+- Kubernetes: `kubectl cp map.txt <pod>:/tmp/map.txt`
 
 Copy `claml.zip` the same way, then run the `load_icd10` line with those paths.
 
@@ -152,7 +146,7 @@ Next, connect Metabase and use the reference queries: see the
 
 ## 5. Keep it current
 
-- **New SNOMED map release:** rebuild the CSV, upload it, and re-run step 3. No migration is needed.
+- **New SNOMED map release:** upload the new Snapshot map file and re-run step 3. No migration is needed.
 - **Plugin upgrade:** redeploy and run `python manage.py migrate`. The plugin drops and recreates
   its views around every `migrate`, so core migrations are never blocked by them.
 - **Data drift:** README query 8 shows the share of unmapped conditions by month. If it rises,

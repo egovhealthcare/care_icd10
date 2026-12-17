@@ -19,14 +19,19 @@ Register it like any CARE plugin (external `ADDITIONAL_PLUGS`), then run:
 
 ```bash
 python manage.py migrate care_icd10
-python manage.py load_icd10 --map snomed_to_icd10_map.csv --claml icd102016en.xml.zip
+python manage.py load_icd10 --rf2 der2_iisssccRefset_ExtendedMapSnapshot_INT_<date>.txt --claml icd102016en.xml.zip
 ```
 
-The load takes about 8 s. It replaces both tables in one transaction, so re-run it for each new map release.
+The load takes about 10 s. It replaces both tables in one transaction, so re-run it for each new map release.
 
-- **`--map`** (required): the SNOMED CT → ICD-10 map as CSV (see below).
-- **`--claml`** (optional, recommended): WHO ICD-10 2016 in ClaML. It supplies the block and
-  category titles. Without it, only chapters are filled.
+Give the map one of two ways:
+- **`--rf2`** (recommended): the official SNOMED CT RF2 file, unchanged. Pass the extended map
+  Snapshot `.txt` or the whole release `.zip`. Needs `--claml`, because RF2 holds codes only.
+- **`--map`**: a flattened CSV of the same map (see below), if you already have one.
+
+**`--claml`**: WHO ICD-10 2016 in ClaML. It supplies every code's name, category, block and
+chapter. It's required with `--rf2`. With `--map` you can leave it out, but then only chapters are
+filled.
 
 ## Data sources
 
@@ -38,13 +43,17 @@ owners. Download them at deploy time.
 | SNOMED CT → ICD-10 extended map (refset `447562003`) | SNOMED International | SNOMED CT International Edition RF2 release, file `Snapshot/Refset/Map/der2_iisssccRefset_ExtendedMapSnapshot_INT_<date>.txt`. In India, from [NRCeS](https://www.nrces.in/) (India's SNOMED National Release Centre). Elsewhere, from your National Release Centre or the [SNOMED MLDS](https://mlds.ihtsdotools.org/). Overview: <https://www.snomed.org/maps> | SNOMED CT Affiliate Licence (free in member countries, India included) |
 | ICD-10 2016, ClaML | World Health Organization | <https://icdcdn.who.int/icd10/claml/icd102016en.xml.zip> (listed at <https://icdcdn.who.int/icd10/index.html>) | WHO copyright. Current WHO terms are CC BY-ND 3.0 IGO, but the 2016 file carries no licence notice. Mappings to ICD-10 need a separate WHO agreement. Ask <licensing@who.int> before redistributing. |
 
-**The map CSV.** `--map` reads a flattened CSV of the RF2 map file, with columns
-`snomed_concept_id, icd10_code, icd10_name, icd10_chapter_number, icd10_chapter_label, mapGroup,
-mapPriority, mapRule, mapAdvice`. To build it from RF2, keep rows where `active = 1`,
-`refsetId = 447562003` and `mapTarget` is not empty. Then rename `referencedComponentId` →
-`snomed_concept_id` and `mapTarget` → `icd10_code`. RF2 has no name or chapter columns: fill
-`icd10_name`, `icd10_chapter_number` and `icd10_chapter_label` from ClaML. The loader uses them
-only for codes that ClaML doesn't list, and for everything when `--claml` is omitted.
+**What `--rf2` does.** It keeps rows where `active = 1`, `refsetId = 447562003` and
+`mapTarget` is not empty. Rows with no target are concepts that can't be classified; they show up
+as unmapped in the views. In a release zip, only `Snapshot` map files are read, never `Full` or
+`Delta`. Names and chapters come from the ClaML, as described under *How codes get their
+hierarchy*. Loaded from the same map, `--rf2` and a flattened CSV produce identical tables: this
+was checked on all 123,337 rows and 13,311 codes.
+
+**The map CSV** (for `--map`) has the columns `snomed_concept_id, icd10_code, icd10_name,
+icd10_chapter_number, icd10_chapter_label, mapGroup, mapPriority, mapRule, mapAdvice`. Its name
+and chapter columns are used only for codes that ClaML doesn't name, and for everything when
+`--claml` is omitted.
 
 **Versions.** The map targets ICD-10 2016, so use the 2016 ClaML. Use a map release no older than
 the SNOMED edition CARE codes against; query 8 below shows when they drift apart.
@@ -54,10 +63,14 @@ Diseases, Tenth Revision (ICD-10), 2016 version. Geneva: World Health Organizati
 
 ### How codes get their hierarchy
 - `source = 'who'`: the code is listed in the WHO 2016 ClaML.
-- `source = 'map'`: the code is used by the map but not listed by WHO. Examples are 5th characters such as
-  `M53.39` and placeholders such as `T08.X0`. These copy the hierarchy of their nearest parent. Codes
-  added after 2016 (the post-COVID `U08`–`U12` codes) get their block by range and an empty
-  `category_title`.
+- `source = 'map'`: the map uses the code, but WHO doesn't list it as a class of its own. Each
+  one copies the hierarchy of its nearest parent and is named as follows:
+  - Codes ClaML builds from **modifiers** get a name made the same way: `E10.0` is E10 + 4th
+    character `.0`, "Type 1 diabetes mellitus: With coma", and `M53.39` is M53.3 + the 5th
+    character "Site unspecified".
+  - **Placeholders** such as `T08.X0` take their parent's name.
+  - The **codes added after 2016** (the post-COVID `U08`–`U12` codes) use their WHO update titles.
+    Their block is found by code range, and their `category_title` is empty.
 
 ### Which ICD-10 code a condition gets
 `icd10_primary` takes map group 1 only. It prefers the unconditional rule (`TRUE` /
