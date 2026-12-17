@@ -12,6 +12,9 @@ code, in Metabase or any SQL tool. The plugin adds no API and no UI, only databa
 
 ## Install
 
+**Step-by-step deployment guide:** [docs/setup.md](docs/setup.md). It covers getting the seed
+files, registering the plugin, and loading the data inside the container.
+
 Register it like any CARE plugin (external `ADDITIONAL_PLUGS`), then run:
 
 ```bash
